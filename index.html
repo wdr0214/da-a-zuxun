@@ -149,6 +149,7 @@
         <button data-metric="m2">回吐过半</button>
         <button data-metric="m3">收盘回落</button>
       </div>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:14px;cursor:pointer;margin-left:auto;"><input type="checkbox" id="showCount" checked style="accent-color:#1f4e79;width:16px;height:16px;margin:0;"> 显示高开天数（右轴）</label>
     </div>
     <div class="chart-box"><canvas id="chart"></canvas><div class="chart-tip" id="chartTip"></div></div>
     <div class="legend" id="chartLegend"></div>
@@ -373,7 +374,7 @@ function pct(n, d) { return d === 0 ? '—' : (n / d * 100).toFixed(1) + '%'; }
 // ---- 祖训比例曲线 ----
 const CHART_COLORS = { '000001':'#c0392b', '399001':'#2471a3', '399006':'#229954', '000688':'#7d3c98', '000300':'#d35400', '000905':'#148f77', '000852':'#9a7d0a' };
 const DATE_IDX = new Map(ALL_DATES.map((d, i) => [d, i]));
-const chartState = { windowDays: 63, metric: 'm1' };
+const chartState = { windowDays: 63, metric: 'm1', showCount: true };
 const chartCanvas = document.getElementById('chart');
 const chartTip = document.getElementById('chartTip');
 const chartLegend = document.getElementById('chartLegend');
@@ -419,7 +420,8 @@ function seriesFor(code) {
 function drawChart(hoverGIdx) {
   const codes = ORDER.filter(c => state.selected.has(c));
   chartLegend.innerHTML = codes.map(c =>
-    '<span class="li"><span class="sw" style="background:' + CHART_COLORS[c] + '"></span>' + NAMES[c] + '</span>').join('');
+    '<span class="li"><span class="sw" style="background:' + CHART_COLORS[c] + '"></span>' + NAMES[c] + '</span>').join('')
+    + (chartState.showCount ? '<span class="li" style="color:#888;">虚线为高开天数（右轴）</span>' : '');
   const boxW = chartCanvas.parentElement.clientWidth;
   const cssH = boxW < 640 ? 300 : 380;
   const dpr = window.devicePixelRatio || 1;
@@ -428,7 +430,7 @@ function drawChart(hoverGIdx) {
   chartCanvas.style.height = cssH + 'px';
   const ctx = chartCanvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const padL = 46, padR = 10, padT = 12, padB = 28;
+  const padL = 46, padR = chartState.showCount ? 46 : 10, padT = 12, padB = 28;
   const x0 = padL, x1 = boxW - padR, y0 = padT, y1 = cssH - padB;
   lastGeom = { x0, x1, y0, y1 };
   const sIdx = state.startIdx, eIdx = state.endIdx;
@@ -462,6 +464,34 @@ function drawChart(hoverGIdx) {
     return;
   }
   lastSeries = codes.map(seriesFor);
+  // 右轴：高开天数（周期内实际天数），虚线，与比例曲线同色
+  let y2Of = null;
+  if (chartState.showCount) {
+    let maxD = 0;
+    for (const s of lastSeries) for (const p of s.points) if (p.denom > maxD) maxD = p.denom;
+    maxD = Math.max(10, Math.ceil(maxD / 5) * 5);
+    y2Of = (v) => y1 - (v / maxD) * (y1 - y0);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#888';
+    for (const v of [0, maxD / 2, maxD]) {
+      ctx.fillText(Math.round(v) + '天', x1 + 6, y2Of(v));
+    }
+    ctx.fillText('高开', x1 + 6, y0 - 2);
+    for (const s of lastSeries) {
+      ctx.strokeStyle = s.color;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      let pen2 = false;
+      for (const p of s.points) {
+        const x = xOf(p.gIdx), y = y2Of(p.denom);
+        if (!pen2) { ctx.moveTo(x, y); pen2 = true; } else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+  }
   for (const s of lastSeries) {
     ctx.strokeStyle = s.color;
     ctx.lineWidth = 1.6;
@@ -484,6 +514,10 @@ function drawChart(hoverGIdx) {
       if (p && p.ratio !== null) {
         ctx.fillStyle = s.color;
         ctx.beginPath(); ctx.arc(x, yOf(p.ratio), 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+      if (p && y2Of) {
+        ctx.fillStyle = s.color;
+        ctx.beginPath(); ctx.arc(x, y2Of(p.denom), 3, 0, Math.PI * 2); ctx.fill();
       }
     }
   }
@@ -529,6 +563,10 @@ function bindChartButtons(containerId, apply) {
 }
 bindChartButtons('chartWindows', btn => { chartState.windowDays = parseInt(btn.getAttribute('data-days'), 10); });
 bindChartButtons('chartMetrics', btn => { chartState.metric = btn.getAttribute('data-metric'); });
+document.getElementById('showCount').addEventListener('change', (ev) => {
+  chartState.showCount = ev.target.checked;
+  drawChart(null);
+});
 
 // ---- 渲染结果 ----
 const resultWrap = document.getElementById('resultWrap');
