@@ -152,7 +152,7 @@
     </div>
     <div class="chart-box"><canvas id="chart"></canvas><div class="chart-tip" id="chartTip"></div></div>
     <div class="legend" id="chartLegend"></div>
-    <div class="hint">每个点 = 该日往前一个周期（按交易日计：一个月 21、一个季度 63、半年 126、一年 250）内，高开超过设定幅度的天数中，满足所选指标的占比。高开本身不常见（上证高开超 0.5% 的天数只占约 6.5%），短周期窗口里高开天数太少会让比例跳来跳去，所以窗口内高开不足 10 天时会自动向前扩窗到满 10 天（悬停可看实际高开天数）。指数跟随上方勾选（默认全部）；曲线范围跟随上方统计时间范围。把鼠标或手指移到曲线上可看具体数值。</div>
+    <div class="hint">※窗口内高开不足 10 天时，向前扩窗至满 10 天再算比例；括号内为周期内实际高开天数，带※表示已扩窗。</div>
   </div>
 
   <div class="card">
@@ -404,11 +404,12 @@ function seriesFor(code) {
     const d = bars[i][0];
     if (d < startD || d > endD) continue;
     let lo = Math.max(0, i - W);
-    let denom = preGap[i] - preGap[lo];
+    const denomActual = preGap[i] - preGap[lo]; // 周期内实际高开天数
+    let denom = denomActual;
     while (denom < MIN_DENOM && lo > 0) { lo--; denom = preGap[i] - preGap[lo]; }
     const num = preHit[i] - preHit[lo];
     const ratio = denom > 0 ? num / denom : null;
-    const pt = { gIdx: DATE_IDX.get(d), ratio, denom };
+    const pt = { gIdx: DATE_IDX.get(d), ratio, denom: denomActual, expanded: denomActual < MIN_DENOM };
     points.push(pt);
     byDate.set(d, pt);
   }
@@ -502,7 +503,7 @@ function chartHover(ev) {
   for (const s of lastSeries) {
     const p = s.byDate.get(d);
     if (p && p.ratio !== null) {
-      rows += '<div><span style="color:' + s.color + ';">●</span> ' + NAMES[s.code] + '：' + (p.ratio * 100).toFixed(1) + '%（高开 ' + p.denom + ' 天）</div>';
+      rows += '<div><span style="color:' + s.color + ';">●</span> ' + NAMES[s.code] + '：' + (p.ratio * 100).toFixed(1) + '%（高开 ' + p.denom + ' 天' + (p.expanded ? '※' : '') + '）</div>';
     }
   }
   chartTip.innerHTML = rows;
