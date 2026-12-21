@@ -67,6 +67,16 @@
   footer { text-align: center; color: #999; font-size: 12.5px; margin-top: 18px; line-height: 1.7; }
   .visits { text-align: center; color: #999; font-size: 12.5px; margin-top: 4px; }
   .pill { display: inline-block; background: #eaf1f8; color: #1f4e79; border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 600; }
+  /* 曲线图 */
+  .chart-ctl { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .ctl-label { font-size: 14px; color: #444; font-weight: 600; }
+  .chart-presets { margin-top: 0; }
+  .chart-box { position: relative; margin-top: 14px; }
+  .chart-box canvas { width: 100%; display: block; touch-action: pan-y; }
+  .chart-tip { position: absolute; pointer-events: none; background: rgba(26,26,26,.88); color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.6; display: none; white-space: nowrap; z-index: 5; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; font-size: 13px; color: #333; }
+  .legend .li { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .sw { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
 </style>
 </head>
 <body>
@@ -119,6 +129,31 @@
       </div>
     </div>
     <div class="hint">高开幅度：开盘价高于前收的幅度；回撤幅度：盘中最低价或收盘价低于开盘价的幅度。改数字或拖滑块都会马上重算。</div>
+  </div>
+
+  <div class="card">
+    <h2>祖训比例曲线 <span style="color:#888;font-weight:400;font-size:13px;">（滚动窗口内高开天数的回吐占比）</span></h2>
+    <div class="chart-ctl">
+      <span class="ctl-label">周期</span>
+      <div class="presets chart-presets" id="chartWindows">
+        <button data-days="5">一周</button>
+        <button data-days="21">一个月</button>
+        <button data-days="63" class="on">一个季度</button>
+        <button data-days="126">半年</button>
+        <button data-days="250">一年</button>
+      </div>
+    </div>
+    <div class="chart-ctl">
+      <span class="ctl-label">指标</span>
+      <div class="presets chart-presets" id="chartMetrics">
+        <button data-metric="m1" class="on">回吐超幅</button>
+        <button data-metric="m2">回吐过半</button>
+        <button data-metric="m3">收盘回落</button>
+      </div>
+    </div>
+    <div class="chart-box"><canvas id="chart"></canvas><div class="chart-tip" id="chartTip"></div></div>
+    <div class="legend" id="chartLegend"></div>
+    <div class="hint">每个点 = 该日往前一个周期（按交易日计：一周 5、一个月 21、一个季度 63、半年 126、一年 250）内，高开超过设定幅度的天数中，满足所选指标的占比。指数跟随上方勾选（默认全部）；曲线范围跟随上方统计时间范围；窗口内没有高开日时曲线断开。把鼠标或手指移到曲线上可看具体数值。</div>
   </div>
 
   <div class="card">
@@ -336,6 +371,163 @@ function compute(code) {
 }
 function pct(n, d) { return d === 0 ? '—' : (n / d * 100).toFixed(1) + '%'; }
 
+// ---- 祖训比例曲线 ----
+const CHART_COLORS = { '000001':'#c0392b', '399001':'#2471a3', '399006':'#229954', '000688':'#7d3c98', '000300':'#d35400', '000905':'#148f77', '000852':'#9a7d0a' };
+const DATE_IDX = new Map(ALL_DATES.map((d, i) => [d, i]));
+const chartState = { windowDays: 63, metric: 'm1' };
+const chartCanvas = document.getElementById('chart');
+const chartTip = document.getElementById('chartTip');
+const chartLegend = document.getElementById('chartLegend');
+let lastSeries = [], lastGeom = null;
+
+function seriesFor(code) {
+  const bars = DATA[code] || [];
+  const gap = state.gapPct / 100, pb = state.pbPct / 100;
+  const W = chartState.windowDays, metric = chartState.metric;
+  // 前缀和：高开天数与命中天数（下标与 bars 对齐，bars[0] 无前收不计）
+  const preGap = new Array(bars.length).fill(0), preHit = new Array(bars.length).fill(0);
+  for (let i = 1; i < bars.length; i++) {
+    const prevClose = bars[i-1][4], open = bars[i][1], low = bars[i][3], close = bars[i][4];
+    let g = 0, h = 0;
+    if (open > prevClose * (1 + gap)) {
+      g = 1;
+      if (metric === 'm1') h = (low < open * (1 - pb) || close < open * (1 - pb)) ? 1 : 0;
+      else if (metric === 'm2') h = ((open - low) / (open - prevClose) > 0.5 || (open - close) / (open - prevClose) > 0.5) ? 1 : 0;
+      else h = (close < open) ? 1 : 0;
+    }
+    preGap[i] = preGap[i-1] + g;
+    preHit[i] = preHit[i-1] + h;
+  }
+  const startD = ALL_DATES[state.startIdx], endD = ALL_DATES[state.endIdx];
+  const points = [], byDate = new Map();
+  for (let i = 1; i < bars.length; i++) {
+    const d = bars[i][0];
+    if (d < startD || d > endD) continue;
+    const lo = Math.max(0, i - W);
+    const denom = preGap[i] - preGap[lo];
+    const num = preHit[i] - preHit[lo];
+    const ratio = denom > 0 ? num / denom : null;
+    const pt = { gIdx: DATE_IDX.get(d), ratio, denom };
+    points.push(pt);
+    byDate.set(d, pt);
+  }
+  return { code, color: CHART_COLORS[code], points, byDate };
+}
+
+function drawChart(hoverGIdx) {
+  const codes = ORDER.filter(c => state.selected.has(c));
+  chartLegend.innerHTML = codes.map(c =>
+    '<span class="li"><span class="sw" style="background:' + CHART_COLORS[c] + '"></span>' + NAMES[c] + '</span>').join('');
+  const boxW = chartCanvas.parentElement.clientWidth;
+  const cssH = boxW < 640 ? 300 : 380;
+  const dpr = window.devicePixelRatio || 1;
+  chartCanvas.width = boxW * dpr;
+  chartCanvas.height = cssH * dpr;
+  chartCanvas.style.height = cssH + 'px';
+  const ctx = chartCanvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const padL = 46, padR = 10, padT = 12, padB = 28;
+  const x0 = padL, x1 = boxW - padR, y0 = padT, y1 = cssH - padB;
+  lastGeom = { x0, x1, y0, y1 };
+  const sIdx = state.startIdx, eIdx = state.endIdx;
+  const xOf = (g) => eIdx === sIdx ? (x0 + x1) / 2 : x0 + (g - sIdx) / (eIdx - sIdx) * (x1 - x0);
+  const yOf = (r) => y1 - r * (y1 - y0);
+  // 网格与纵轴
+  ctx.font = '12px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (const r of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = yOf(r);
+    ctx.strokeStyle = r === 0.5 ? '#c4cedb' : '#e3e8ee';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+    ctx.fillStyle = '#888';
+    ctx.fillText(Math.round(r * 100) + '%', x0 - 6, y);
+  }
+  // 横轴日期刻度
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillStyle = '#888';
+  const ticks = 6;
+  for (let t = 0; t < ticks; t++) {
+    const g = Math.round(sIdx + (eIdx - sIdx) * t / (ticks - 1));
+    const lbl = fmtDate(ALL_DATES[g]).slice(2); // YY-MM-DD
+    const x = Math.min(Math.max(xOf(g), x0 + 26), x1 - 26);
+    ctx.fillText(lbl, x, y1 + 7);
+  }
+  if (codes.length === 0) {
+    lastSeries = [];
+    ctx.fillStyle = '#888'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('请至少选择一个指数', (x0 + x1) / 2, (y0 + y1) / 2);
+    return;
+  }
+  lastSeries = codes.map(seriesFor);
+  for (const s of lastSeries) {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    let pen = false;
+    for (const p of s.points) {
+      if (p.ratio === null) { pen = false; continue; }
+      const x = xOf(p.gIdx), y = yOf(p.ratio);
+      if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  if (hoverGIdx !== null && hoverGIdx !== undefined && hoverGIdx >= sIdx && hoverGIdx <= eIdx) {
+    const x = xOf(hoverGIdx);
+    ctx.strokeStyle = '#9db2c8'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke();
+    const d = ALL_DATES[hoverGIdx];
+    for (const s of lastSeries) {
+      const p = s.byDate.get(d);
+      if (p && p.ratio !== null) {
+        ctx.fillStyle = s.color;
+        ctx.beginPath(); ctx.arc(x, yOf(p.ratio), 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+}
+
+function chartHover(ev) {
+  if (!lastGeom || lastSeries.length === 0) return;
+  const rect = chartCanvas.getBoundingClientRect();
+  const px = ev.clientX - rect.left;
+  const { x0, x1 } = lastGeom;
+  if (px < x0 || px > x1) { chartTip.style.display = 'none'; drawChart(null); return; }
+  const sIdx = state.startIdx, eIdx = state.endIdx;
+  const g = eIdx === sIdx ? sIdx : Math.round(sIdx + (px - x0) / (x1 - x0) * (eIdx - sIdx));
+  drawChart(g);
+  const d = ALL_DATES[g];
+  let rows = '<div style="font-weight:700;margin-bottom:2px;">' + fmtDate(d) + '</div>';
+  for (const s of lastSeries) {
+    const p = s.byDate.get(d);
+    if (p && p.ratio !== null) {
+      rows += '<div><span style="color:' + s.color + ';">●</span> ' + NAMES[s.code] + '：' + (p.ratio * 100).toFixed(1) + '%（高开 ' + p.denom + ' 天）</div>';
+    }
+  }
+  chartTip.innerHTML = rows;
+  chartTip.style.display = 'block';
+  const tipW = chartTip.offsetWidth;
+  let left = px + 14;
+  if (left + tipW > rect.width) left = px - tipW - 14;
+  chartTip.style.left = Math.max(0, left) + 'px';
+  chartTip.style.top = '10px';
+}
+chartCanvas.addEventListener('pointermove', chartHover);
+chartCanvas.addEventListener('pointerdown', chartHover);
+chartCanvas.addEventListener('pointerleave', () => { chartTip.style.display = 'none'; drawChart(null); });
+window.addEventListener('resize', () => drawChart(null));
+
+function bindChartButtons(containerId, apply) {
+  const btns = Array.from(document.querySelectorAll('#' + containerId + ' button'));
+  btns.forEach(btn => btn.addEventListener('click', () => {
+    btns.forEach(b => b.classList.toggle('on', b === btn));
+    apply(btn);
+    drawChart(null);
+  }));
+}
+bindChartButtons('chartWindows', btn => { chartState.windowDays = parseInt(btn.getAttribute('data-days'), 10); });
+bindChartButtons('chartMetrics', btn => { chartState.metric = btn.getAttribute('data-metric'); });
+
 // ---- 渲染结果 ----
 const resultWrap = document.getElementById('resultWrap');
 const resultMeta = document.getElementById('resultMeta');
@@ -345,6 +537,7 @@ function render() {
   resultMeta.textContent = '（' + rangeTxt + ' · 高开超 ' + state.gapPct + '% · 回撤超 ' + state.pbPct + '%）';
   if (codes.length === 0) {
     resultWrap.innerHTML = '<div class="empty">请至少选择一个指数</div>';
+    drawChart(null);
     return;
   }
   let html = '<div class="table-scroll"><table><thead><tr><th>指数</th><th>高开天数</th><th>回吐超幅<span class="hint-dot" data-def="m1">?</span></th><th>回吐过半<span class="hint-dot" data-def="m2">?</span></th><th>收盘回落<span class="hint-dot" data-def="m3">?</span></th></tr></thead><tbody>';
@@ -359,6 +552,7 @@ function render() {
   html += '</tbody></table></div>';
   html += '<div class="hint">口径：分母为区间内高开超过设定幅度的天数；“比开盘低超回撤幅度”指当日最低价或收盘价比开盘价低超过回撤幅度；“涨幅缩小一半以上”指开盘缺口被回吐一半以上（最低价或收盘价跌破开盘价与前收的中点）；“收盘价比开盘价低”仅统计收盘价低于开盘价（任意幅度）。最低价或收盘价任一满足即计入（第一、二列）。</div>';
   resultWrap.innerHTML = html;
+  drawChart(null);
 }
 
 document.getElementById('footer').textContent =
