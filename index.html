@@ -475,7 +475,6 @@ function drawChart(hoverGIdx) {
     for (const v of [0, maxD / 2, maxD]) {
       ctx.fillText(Math.round(v) + '天', x1 + 6, y2Of(v));
     }
-    ctx.fillText('高开', x1 + 6, y0 - 2);
     for (const s of lastSeries) {
       ctx.strokeStyle = s.color;
       ctx.globalAlpha = 0.55;
